@@ -1,6 +1,6 @@
 # Paskong Paslit Photobooth
 
-A browser-only photobooth for taking four photos in one of the supplied photo-strip designs, saving the strip on the current device, and exporting an A4 PDF with 1–16 copies of a selected strip. Each photo is center-cropped to fit its slot, and can be retaken before moving on.
+A browser-only photobooth for taking four photos in one of the supplied photo-strip designs, saving the strip on the current device, and exporting an A4 PDF with 1–16 copies of a selected strip. Start the photo timer to take four photos automatically, with a three-second countdown before each. Review and retake individual photos before creating the strip; each photo is center-cropped to fit its slot.
 
 Follow the on-screen steps to choose a design, capture four photos, review and save your strip, and prepare the print sheet. Select **View saved strips** to reopen a previously saved strip.
 

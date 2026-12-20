@@ -4,6 +4,7 @@ import { jsPDF } from "jspdf";
 import { a4Layout } from "./layout";
 import { deletePhoto, listPhotos, savePhoto, type Photo } from "./storage";
 import { makeStrip, templates } from "./templates";
+import { countdown } from "./countdown";
 import "./style.css";
 
 function message(error: unknown): string {
@@ -33,9 +34,11 @@ function App() {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const cameraRequest = useRef(0);
+  const captureRun = useRef<AbortController | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [pending, setPending] = useState(false);
-  const [captured, setCaptured] = useState<Photo | null>(null);
+  const [seconds, setSeconds] = useState<number | null>(null);
+  const [running, setRunning] = useState(false);
   const [shots, setShots] = useState<Photo[]>([]);
   const [strip, setStrip] = useState<Photo | null>(null);
   const [templateId, setTemplateId] = useState<string>(templates[0].id);
@@ -51,6 +54,10 @@ function App() {
 
   function stopCamera() {
     cameraRequest.current++;
+    captureRun.current?.abort();
+    captureRun.current = null;
+    setSeconds(null);
+    setRunning(false);
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
@@ -64,6 +71,7 @@ function App() {
     return () => {
       active = false;
       cameraRequest.current++;
+      captureRun.current?.abort();
       stream.current?.getTracks().forEach(track => track.stop());
     };
   }, []);
@@ -94,34 +102,55 @@ function App() {
     }
   }
 
-  async function capture() {
+  async function capture(): Promise<Photo> {
     const current = video.current;
-    if (!current?.videoWidth || !current.videoHeight) { setError("The camera is not ready yet."); return; }
+    if (!current?.videoWidth || !current.videoHeight || current.readyState < 2 || !stream.current?.getVideoTracks().some(track => track.readyState === "live")) throw new Error("The camera is not ready or has disconnected.");
     const canvas = document.createElement("canvas");
     canvas.width = current.videoWidth;
     canvas.height = current.videoHeight;
     const context = canvas.getContext("2d");
-    if (!context) { setError("Could not create the photo."); return; }
+    if (!context) throw new Error("Could not create the photo.");
     context.drawImage(current, 0, 0);
     const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.95));
-    if (!image) { setError("Could not create the photo. Please try again."); return; }
-    setCaptured({ id: crypto.randomUUID(), createdAt: Date.now(), image, width: canvas.width, height: canvas.height });
-    setError("");
+    if (!image) throw new Error("Could not create the photo. Please try again.");
+    return { id: crypto.randomUUID(), createdAt: Date.now(), image, width: canvas.width, height: canvas.height };
   }
 
-  async function usePhoto() {
-    if (!captured) return;
-    const next = [...shots, captured];
-    if (next.length < 4) {
-      setShots(next);
-      setCaptured(null);
-      return;
+  async function takeTimedPhotos(retakeIndex?: number) {
+    if (captureRun.current || !cameraOn) return;
+    const controller = new AbortController();
+    captureRun.current = controller;
+    setRunning(true);
+    setError("");
+    let next = [...shots];
+    try {
+      const total = retakeIndex === undefined ? 4 - next.length : 1;
+      for (let i = 0; i < total; i++) {
+        await countdown(controller.signal, setSeconds);
+        setSeconds(null);
+        const photo = await capture();
+        if (controller.signal.aborted) return;
+        if (retakeIndex === undefined) next = [...next, photo];
+        else next = next.map((existing, index) => index === retakeIndex ? photo : existing);
+        setShots(next);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) setError(`Could not take the photo: ${message(err)}`);
+    } finally {
+      if (captureRun.current === controller) {
+        captureRun.current = null;
+        setSeconds(null);
+        setRunning(false);
+      }
     }
+  }
+
+  async function createStrip() {
+    if (shots.length !== 4) return;
     setBusy(true);
     try {
-      setStrip(await makeStrip(template, next));
+      setStrip(await makeStrip(template, shots));
       setShots([]);
-      setCaptured(null);
       stopCamera();
       setStep("review");
       setError("");
@@ -145,10 +174,9 @@ function App() {
   }
 
   function startOver() {
-    if ((shots.length > 0 || captured || strip) && !window.confirm("Discard your current photos and start over?")) return;
+    if ((shots.length > 0 || running || strip) && !window.confirm("Discard your current photos and start over?")) return;
     stopCamera();
     setShots([]);
-    setCaptured(null);
     setStrip(null);
     setError("");
     setStep("design");
@@ -194,18 +222,19 @@ function App() {
       <div className="actions"><button className="secondary" onClick={() => setStep("gallery")}>View saved strips</button><button className="primary" onClick={() => setStep("capture")}>Continue to camera</button></div>
     </section>}
     {step === "capture" && <section className="card narrow">
-      <div className="section-heading"><span className="eyebrow">STEP 2 OF 4</span><h2>Take your photos</h2><p>Photo {shots.length + 1} of 4 · {template.name}</p></div>
+      <div className="section-heading"><span className="eyebrow">STEP 2 OF 4</span><h2>Take your photos</h2><p>{shots.length < 4 ? `Photo ${shots.length + 1} of 4` : "All four photos ready"} · {template.name}</p></div>
       <div className="camera">
-        <video ref={video} autoPlay playsInline muted hidden={!cameraOn || !!captured} aria-label="Camera preview" />
-        {captured ? <PhotoImage photo={captured} /> : !cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Start your camera to take a photo</p></div>}
+        <video ref={video} autoPlay playsInline muted hidden={!cameraOn} aria-label="Camera preview" />
+        {!cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Start your camera to take a photo</p></div>}
+        {seconds !== null && <div className="countdown" role="status" aria-live="polite" aria-label={`Taking photo in ${seconds} seconds`}>{seconds}</div>}
       </div>
+      {shots.length > 0 && <div className="shot-grid" aria-label="Captured photos">{shots.map((photo, index) => <div key={index}><PhotoImage photo={photo} /><span>Photo {index + 1}</span>{shots.length === 4 && <button disabled={!cameraOn || running || busy} onClick={() => takeTimedPhotos(index)}>Retake</button>}</div>)}</div>}
       <div className="actions">
-        {captured ? <><button disabled={busy} onClick={() => { setCaptured(null); setError(""); }}>Retake</button><button className="primary" disabled={busy} onClick={usePhoto}>{shots.length === 3 ? "Create strip" : "Use photo"}</button></> :
-          cameraOn ? <><button onClick={stopCamera}>Stop camera</button><button className="primary" onClick={capture}>Take photo</button></> :
+        {cameraOn ? <><button disabled={busy} onClick={stopCamera}>{running ? "Cancel and stop camera" : "Stop camera"}</button>{shots.length === 4 ? <button className="primary" disabled={running || busy} onClick={createStrip}>Create strip</button> : <button className="primary" disabled={running || busy} onClick={() => takeTimedPhotos()}>{running ? "Taking photos…" : shots.length ? "Continue photos" : "Start photo timer"}</button>}</> :
             <><button onClick={startOver}>Back to designs</button><button className="primary" disabled={pending} onClick={startCamera}>{pending ? "Starting camera…" : "Start camera"}</button></>}
       </div>
-      {(cameraOn || captured || shots.length > 0) && <button className="text-button reset" disabled={busy} onClick={startOver}>Discard and start over</button>}
-      <p className="note">Review and retake each photo before moving on. Photos are center-cropped to fit.</p>
+      {(cameraOn || shots.length > 0) && <button className="text-button reset" disabled={busy} onClick={startOver}>Discard and start over</button>}
+      <p className="note">The camera takes four photos automatically, with a 3-second countdown before each. Retake any photo afterward. Photos are center-cropped to fit.</p>
     </section>}
     {step === "review" && strip && <section className="card narrow">
       <div className="section-heading"><span className="eyebrow">STEP 3 OF 4</span><h2>Love your strip?</h2><p>Save it here to prepare it for printing.</p></div>
