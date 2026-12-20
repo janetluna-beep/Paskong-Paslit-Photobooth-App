@@ -44,6 +44,7 @@ function App() {
   const [count, setCount] = useState(4);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<"design" | "capture" | "review" | "print" | "gallery">("design");
   const selected = photos.find(photo => photo.id === selectedId);
   const template = templates.find(item => item.id === templateId)!;
   const layout = selected ? a4Layout(count, selected.width / selected.height) : null;
@@ -122,6 +123,7 @@ function App() {
       setShots([]);
       setCaptured(null);
       stopCamera();
+      setStep("review");
       setError("");
     } catch (err) {
       setError(`Could not create the photo strip: ${message(err)}`);
@@ -136,9 +138,20 @@ function App() {
       setPhotos(await listPhotos());
       setSelectedId(strip.id);
       setStrip(null);
+      setStep("print");
       setError("");
     } catch (err) { setError(`Could not save the photo. Your browser may be out of storage. ${message(err)}`); }
     finally { setBusy(false); }
+  }
+
+  function startOver() {
+    if ((shots.length > 0 || captured || strip) && !window.confirm("Discard your current photos and start over?")) return;
+    stopCamera();
+    setShots([]);
+    setCaptured(null);
+    setStrip(null);
+    setError("");
+    setStep("design");
   }
 
   async function remove(photo: Photo) {
@@ -166,52 +179,63 @@ function App() {
     finally { setBusy(false); }
   }
 
+  const stepIndex = step === "design" ? 0 : step === "capture" ? 1 : step === "review" ? 2 : 3;
   return <main className="shell">
-    <header><span className="eyebrow">CAPTURE THE JOY</span><h1>Paskong Paslit <span>Photobooth</span></h1><p>Make a memory, save it here, and get it ready to print.</p></header>
+    <header><span className="eyebrow">CAPTURE THE JOY</span><h1>Paskong Paslit <span>Photobooth</span></h1><p>Choose a design, take four photos, and print your memories.</p></header>
+    <nav className="steps" aria-label="Photobooth progress">
+      {["Choose", "Capture", "Review", "Print"].map((label, index) => <span key={label} aria-current={step !== "gallery" && stepIndex === index ? "step" : undefined} className={step !== "gallery" && index === stepIndex ? "active" : ""}><b>{index + 1}</b>{label}</span>)}
+    </nav>
     {error && <div role="alert" className="error">{error} <button className="text-button" onClick={() => setError("")}>Dismiss</button></div>}
-    <div className="columns">
-      <section className="card">
-        <div className="section-title"><span>01</span><div><h2>Create a photo strip</h2><p>Choose a design and take four photos.</p></div></div>
-        <label htmlFor="design">Photo strip design</label>
-        <select id="design" value={templateId} disabled={shots.length > 0 || !!captured || !!strip || busy} onChange={event => setTemplateId(event.target.value)}>
-          {templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-        <details className="design-preview"><summary>Preview selected design</summary><img src={`${import.meta.env.BASE_URL}templates/${template.id}.png`} alt={`${template.name} photo strip design`} /></details>
-        {!strip && <p className="progress">Photo {shots.length + 1} of 4</p>}
-        <div className="camera">
-          <video ref={video} autoPlay playsInline muted hidden={!cameraOn || !!captured || !!strip} aria-label="Camera preview" />
-          {strip ? <PhotoImage photo={strip} /> : captured ? <PhotoImage photo={captured} /> : !cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Your camera preview appears here</p></div>}
-        </div>
-        <div className="actions">
-          {strip ? <><button disabled={busy} onClick={() => { setStrip(null); setError(""); }}>Start over</button><button className="primary" disabled={busy} onClick={save}>Save strip</button></> :
-            captured ? <><button disabled={busy} onClick={() => { setCaptured(null); setError(""); }}>Retake</button><button className="primary" disabled={busy} onClick={usePhoto}>{shots.length === 3 ? "Create strip" : "Use photo"}</button></> :
-            cameraOn ? <><button onClick={stopCamera}>Stop camera</button><button className="primary" onClick={capture}>Take photo</button></> :
-              <button className="primary" disabled={pending} onClick={startCamera}>{pending ? "Starting camera…" : "Start camera"}</button>}
-        </div>
-        {shots.length > 0 && !strip && <button className="text-button reset" disabled={busy} onClick={() => { setShots([]); setCaptured(null); stopCamera(); setError(""); }}>Discard photos and start over</button>}
-        <p className="note">Photos are center-cropped to fit the design. You can retake each photo before continuing.</p>
-      </section>
-      <section className="card">
-        <div className="section-title"><span>02</span><div><h2>Saved photos</h2><p>Select a memory for your print sheet.</p></div></div>
-        {photos.length === 0 ? <div className="empty">Your saved photos will appear here.</div> :
-          <div className="gallery">{photos.map(photo => <div className={`photo-card ${selectedId === photo.id ? "selected" : ""}`} key={photo.id}>
-            <button className="thumbnail" onClick={() => setSelectedId(photo.id)} aria-pressed={selectedId === photo.id} aria-label={`Select photo from ${new Date(photo.createdAt).toLocaleString()}`}><PhotoImage photo={photo} /></button>
-            <button className="delete" disabled={busy} onClick={() => remove(photo)}>Delete</button>
-          </div>)}</div>}
-        <p className="note">Saved only in this browser on this device. Clearing browser data or storage eviction can erase photos; download your PDF to keep a copy.</p>
-      </section>
-    </div>
-    <section className="card print-section">
-      <div className="section-title"><span>03</span><div><h2>Prepare your A4 sheet</h2><p>Repeat one saved photo on a page.</p></div></div>
-      {selected && layout ? <div className="print-content">
+    {step === "design" && <section className="card">
+      <div className="section-heading"><span className="eyebrow">STEP 1 OF 4</span><h2>Choose your design</h2><p>Pick your favorite photo strip to get started.</p></div>
+      <div className="design-grid">{templates.map(item => <button key={item.id} className={`design-option ${templateId === item.id ? "chosen" : ""}`} onClick={() => setTemplateId(item.id)} aria-pressed={templateId === item.id}>
+        <img src={`${import.meta.env.BASE_URL}templates/${item.id}.png`} alt="" /><span>{item.name}</span>
+      </button>)}</div>
+      <div className="actions"><button className="secondary" onClick={() => setStep("gallery")}>View saved strips</button><button className="primary" onClick={() => setStep("capture")}>Continue to camera</button></div>
+    </section>}
+    {step === "capture" && <section className="card narrow">
+      <div className="section-heading"><span className="eyebrow">STEP 2 OF 4</span><h2>Take your photos</h2><p>Photo {shots.length + 1} of 4 · {template.name}</p></div>
+      <div className="camera">
+        <video ref={video} autoPlay playsInline muted hidden={!cameraOn || !!captured} aria-label="Camera preview" />
+        {captured ? <PhotoImage photo={captured} /> : !cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Start your camera to take a photo</p></div>}
+      </div>
+      <div className="actions">
+        {captured ? <><button disabled={busy} onClick={() => { setCaptured(null); setError(""); }}>Retake</button><button className="primary" disabled={busy} onClick={usePhoto}>{shots.length === 3 ? "Create strip" : "Use photo"}</button></> :
+          cameraOn ? <><button onClick={stopCamera}>Stop camera</button><button className="primary" onClick={capture}>Take photo</button></> :
+            <><button onClick={startOver}>Back to designs</button><button className="primary" disabled={pending} onClick={startCamera}>{pending ? "Starting camera…" : "Start camera"}</button></>}
+      </div>
+      {(cameraOn || captured || shots.length > 0) && <button className="text-button reset" disabled={busy} onClick={startOver}>Discard and start over</button>}
+      <p className="note">Review and retake each photo before moving on. Photos are center-cropped to fit.</p>
+    </section>}
+    {step === "review" && strip && <section className="card narrow">
+      <div className="section-heading"><span className="eyebrow">STEP 3 OF 4</span><h2>Love your strip?</h2><p>Save it here to prepare it for printing.</p></div>
+      <div className="strip-preview"><PhotoImage photo={strip} /></div>
+      <div className="actions"><button disabled={busy} onClick={startOver}>Start over</button><button className="primary" disabled={busy} onClick={save}>Save and continue</button></div>
+      <p className="note">Saved strips stay in this browser on this device. Clearing browser data or storage eviction can erase them.</p>
+    </section>}
+    {step === "gallery" && <section className="card">
+      <div className="section-heading"><span className="eyebrow">YOUR MEMORIES</span><h2>Saved strips</h2><p>Choose a strip to prepare an A4 sheet.</p></div>
+      {photos.length === 0 ? <div className="empty">No saved strips yet. Create one to get started.</div> :
+        <div className="gallery">{photos.map(photo => <div className="photo-card" key={photo.id}>
+          <button className="thumbnail" onClick={() => { setSelectedId(photo.id); setStep("print"); }} aria-label={`Print strip from ${new Date(photo.createdAt).toLocaleString()}`}><PhotoImage photo={photo} /><span>Choose strip</span></button>
+          <button className="delete" disabled={busy} onClick={() => remove(photo)}>Delete</button>
+        </div>)}</div>}
+      <p className="note">Saved only in this browser on this device. Clearing browser data or storage eviction can erase strips.</p>
+      <div className="actions"><button onClick={() => setStep(selected ? "print" : "design")}>Back</button><button className="primary" onClick={() => setStep("design")}>Create a new strip</button></div>
+    </section>}
+    {step === "print" && selected && layout && <section className="card">
+      <div className="section-heading"><span className="eyebrow">STEP 4 OF 4</span><h2>Print your memories</h2><p>Choose how many copies you want on your A4 sheet.</p></div>
+      <div className="print-content">
         <div className="print-controls"><label htmlFor="count">Copies per page</label><select id="count" value={count} onChange={event => setCount(Number(event.target.value))}>{Array.from({ length: 16 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select>
-          <p>Each photo: {layout.width.toFixed(1)} × {layout.height.toFixed(1)} mm</p>
+          <p>Each strip: {layout.width.toFixed(1)} × {layout.height.toFixed(1)} mm</p>
           <button className="primary" disabled={busy} onClick={exportPdf}>Download A4 PDF</button>
           <p className="note">Print on A4 at 100% / actual size. Printer margins and settings may affect the result.</p>
+          <p className="note">Your strip is saved in this browser on this device. Browser data clearing or eviction can erase it.</p>
         </div>
-        <div className="paper" aria-label={`A4 preview, ${count} copies`}>{layout.positions.map((p, index) => <PhotoImage key={index} photo={selected} className="paper-photo" />).map((image, index) => <div key={index} className="paper-cell" style={{ left: `${layout.positions[index].x / 210 * 100}%`, top: `${layout.positions[index].y / 297 * 100}%`, width: `${layout.width / 210 * 100}%`, height: `${layout.height / 297 * 100}%` }}>{image}</div>)}</div>
-      </div> : <div className="empty">Select a saved photo to preview your A4 sheet.</div>}
-    </section>
+        <div className="paper" aria-label={`A4 preview, ${count} copies`}>{layout.positions.map((position, index) => <div key={index} className="paper-cell" style={{ left: `${position.x / 210 * 100}%`, top: `${position.y / 297 * 100}%`, width: `${layout.width / 210 * 100}%`, height: `${layout.height / 297 * 100}%` }}><PhotoImage photo={selected} className="paper-photo" /></div>)}</div>
+      </div>
+      <div className="actions"><button onClick={() => setStep("gallery")}>View saved strips</button><button onClick={() => setStep("design")}>Create a new strip</button></div>
+    </section>}
   </main>;
 }
 
