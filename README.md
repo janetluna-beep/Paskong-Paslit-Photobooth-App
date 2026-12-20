@@ -1,8 +1,6 @@
 # Paskong Paslit Photobooth
 
-A browser-only photobooth for capturing photos, saving them on the current device, and exporting an A4 PDF with 1–16 copies of a selected photo.
-
-The custom photo design is not yet implemented: an accessible reference image is still needed. The current version saves the original camera image.
+A browser-only photobooth for taking four photos in one of the supplied photo-strip designs, saving the strip on the current device, and exporting an A4 PDF with 1–16 copies of a selected strip. Each photo is center-cropped to fit its slot, and can be retaken before moving on.
 
 ## Run locally
 

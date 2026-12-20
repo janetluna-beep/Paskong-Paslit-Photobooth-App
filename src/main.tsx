@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { jsPDF } from "jspdf";
 import { a4Layout } from "./layout";
 import { deletePhoto, listPhotos, savePhoto, type Photo } from "./storage";
+import { makeStrip, templates } from "./templates";
 import "./style.css";
 
 function message(error: unknown): string {
@@ -35,12 +36,16 @@ function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [pending, setPending] = useState(false);
   const [captured, setCaptured] = useState<Photo | null>(null);
+  const [shots, setShots] = useState<Photo[]>([]);
+  const [strip, setStrip] = useState<Photo | null>(null);
+  const [templateId, setTemplateId] = useState<string>(templates[0].id);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [count, setCount] = useState(4);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const selected = photos.find(photo => photo.id === selectedId);
+  const template = templates.find(item => item.id === templateId)!;
   const layout = selected ? a4Layout(count, selected.width / selected.height) : null;
 
   function stopCamera() {
@@ -100,18 +105,37 @@ function App() {
     const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.95));
     if (!image) { setError("Could not create the photo. Please try again."); return; }
     setCaptured({ id: crypto.randomUUID(), createdAt: Date.now(), image, width: canvas.width, height: canvas.height });
-    stopCamera();
     setError("");
   }
 
-  async function save() {
+  async function usePhoto() {
     if (!captured) return;
+    const next = [...shots, captured];
+    if (next.length < 4) {
+      setShots(next);
+      setCaptured(null);
+      return;
+    }
     setBusy(true);
     try {
-      await savePhoto(captured);
-      setPhotos(await listPhotos());
-      setSelectedId(captured.id);
+      setStrip(await makeStrip(template, next));
+      setShots([]);
       setCaptured(null);
+      stopCamera();
+      setError("");
+    } catch (err) {
+      setError(`Could not create the photo strip: ${message(err)}`);
+    } finally { setBusy(false); }
+  }
+
+  async function save() {
+    if (!strip) return;
+    setBusy(true);
+    try {
+      await savePhoto(strip);
+      setPhotos(await listPhotos());
+      setSelectedId(strip.id);
+      setStrip(null);
       setError("");
     } catch (err) { setError(`Could not save the photo. Your browser may be out of storage. ${message(err)}`); }
     finally { setBusy(false); }
@@ -147,17 +171,25 @@ function App() {
     {error && <div role="alert" className="error">{error} <button className="text-button" onClick={() => setError("")}>Dismiss</button></div>}
     <div className="columns">
       <section className="card">
-        <div className="section-title"><span>01</span><div><h2>Take a photo</h2><p>Smile for the camera!</p></div></div>
+        <div className="section-title"><span>01</span><div><h2>Create a photo strip</h2><p>Choose a design and take four photos.</p></div></div>
+        <label htmlFor="design">Photo strip design</label>
+        <select id="design" value={templateId} disabled={shots.length > 0 || !!captured || !!strip || busy} onChange={event => setTemplateId(event.target.value)}>
+          {templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+        <details className="design-preview"><summary>Preview selected design</summary><img src={`${import.meta.env.BASE_URL}templates/${template.id}.png`} alt={`${template.name} photo strip design`} /></details>
+        {!strip && <p className="progress">Photo {shots.length + 1} of 4</p>}
         <div className="camera">
-          <video ref={video} autoPlay playsInline muted hidden={!cameraOn} aria-label="Camera preview" />
-          {captured ? <PhotoImage photo={captured} /> : !cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Your camera preview appears here</p></div>}
+          <video ref={video} autoPlay playsInline muted hidden={!cameraOn || !!captured || !!strip} aria-label="Camera preview" />
+          {strip ? <PhotoImage photo={strip} /> : captured ? <PhotoImage photo={captured} /> : !cameraOn && <div className="placeholder"><span aria-hidden="true">✦</span><p>Your camera preview appears here</p></div>}
         </div>
         <div className="actions">
-          {captured ? <><button onClick={() => { setCaptured(null); setError(""); }}>Retake</button><button className="primary" disabled={busy} onClick={save}>Save photo</button></> :
+          {strip ? <><button disabled={busy} onClick={() => { setStrip(null); setError(""); }}>Start over</button><button className="primary" disabled={busy} onClick={save}>Save strip</button></> :
+            captured ? <><button disabled={busy} onClick={() => { setCaptured(null); setError(""); }}>Retake</button><button className="primary" disabled={busy} onClick={usePhoto}>{shots.length === 3 ? "Create strip" : "Use photo"}</button></> :
             cameraOn ? <><button onClick={stopCamera}>Stop camera</button><button className="primary" onClick={capture}>Take photo</button></> :
               <button className="primary" disabled={pending} onClick={startCamera}>{pending ? "Starting camera…" : "Start camera"}</button>}
         </div>
-        <p className="note">Photos currently use the original camera image. The custom photo design will be added when its reference is available.</p>
+        {shots.length > 0 && !strip && <button className="text-button reset" disabled={busy} onClick={() => { setShots([]); setCaptured(null); stopCamera(); setError(""); }}>Discard photos and start over</button>}
+        <p className="note">Photos are center-cropped to fit the design. You can retake each photo before continuing.</p>
       </section>
       <section className="card">
         <div className="section-title"><span>02</span><div><h2>Saved photos</h2><p>Select a memory for your print sheet.</p></div></div>
